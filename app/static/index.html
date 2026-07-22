@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>AccompAI — AI Duet Accompanist</title>
+<script src="https://cdn.jsdelivr.net/combine/npm/tone@14.7.58,npm/@magenta/music@1.23.1/es6/core.js,npm/focus-visible@5,npm/html-midi-player@1.5.0"></script>
+<style>
+  :root{--bg:#0d1117;--panel:#161b22;--line:#2a3240;--txt:#e6edf3;--mut:#8b949e;
+    --acc:#7c5cff;--acc2:#21d4a8;--good:#3fb950;--bad:#f85149;--warn:#f0883e}
+  *{box-sizing:border-box} body{margin:0;background:radial-gradient(1200px 600px at 20% -10%,#1b2336,transparent),var(--bg);
+    color:var(--txt);font:15px/1.5 -apple-system,Segoe UI,Roboto,Arial,sans-serif}
+  header{padding:24px 32px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px}
+  header h1{font-size:20px;margin:0;font-weight:650} header .logo{width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,var(--acc),var(--acc2))}
+  header .tag{color:var(--mut);font-size:13px;margin-left:auto}
+  main{max-width:980px;margin:0 auto;padding:26px 24px 90px}
+  .step{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 22px;margin:16px 0;transition:.2s}
+  .step.off{opacity:.45;pointer-events:none}
+  .step h2{font-size:13px;text-transform:uppercase;letter-spacing:.10em;color:var(--mut);margin:0 0 14px;font-weight:600}
+  .step h2 .n{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:6px;background:var(--acc);color:#fff;font-size:12px;margin-right:9px}
+  .songs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+  .song{border:1px solid var(--line);border-radius:11px;padding:16px;cursor:pointer;transition:.15s;background:#11161e}
+  .song:hover{border-color:var(--acc)} .song.sel{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset;background:#171a2b}
+  .song .t{font-weight:600} .song .s{color:var(--mut);font-size:12px;margin-top:4px}
+  .song .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px}
+  .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  select,button,input[type=file]{font:inherit;border-radius:9px;border:1px solid var(--line);background:#11161e;color:var(--txt);padding:10px 14px}
+  button{cursor:pointer;transition:.15s;font-weight:550} button.primary{background:linear-gradient(135deg,var(--acc),#6b4bff);border:none;color:#fff}
+  button.rec{background:var(--bad);border:none;color:#fff} button.go{background:linear-gradient(135deg,var(--acc2),#12b48f);border:none;color:#04231b}
+  button:disabled{opacity:.4;cursor:not-allowed} button:hover:not(:disabled){filter:brightness(1.12)}
+  .pill{font-size:12px;color:var(--mut);padding:4px 10px;border:1px solid var(--line);border-radius:999px}
+  .live{display:inline-flex;align-items:center;gap:7px;color:var(--bad);font-weight:600}
+  .live .b{width:9px;height:9px;border-radius:50%;background:var(--bad);animation:p 1s infinite} @keyframes p{50%{opacity:.3}}
+  .banner{border-radius:11px;padding:14px 16px;margin-top:6px;font-weight:600;display:none}
+  .banner.ok{display:block;background:rgba(63,185,80,.12);border:1px solid var(--good);color:var(--good)}
+  midi-visualizer{display:block;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#0b0f15;margin-top:6px}
+  midi-player{width:100%;margin-top:10px}
+  #log{font:12px ui-monospace,Menlo,Consolas,monospace;color:var(--mut);background:#0b0f15;border:1px solid var(--line);border-radius:10px;padding:12px 14px;max-height:150px;overflow:auto;white-space:pre-wrap}
+  .hint{color:var(--mut);font-size:13px;margin-top:8px} .ok{color:var(--good)} .err{color:var(--bad)} .warn{color:var(--warn)}
+  #beat{height:8px;border-radius:4px;background:#11161e;border:1px solid var(--line);margin-top:12px;overflow:hidden}
+  #beat>div{height:100%;width:0;background:linear-gradient(90deg,var(--acc),var(--acc2));transition:width .05s linear}
+</style>
+</head>
+<body>
+<header><div class="logo"></div><h1>AccompAI</h1><span class="tag">AI duet accompanist · local · offline</span></header>
+<main>
+  <section class="step" id="s1"><h2><span class="n">1</span>Choose a piece</h2>
+    <div class="songs" id="songs"></div>
+    <div class="hint">Loads that piece's LoRA adapter on the backend (hot-swap).</div></section>
+
+  <section class="step off" id="s2"><h2><span class="n">2</span>Play the primo (melody)</h2>
+    <div class="row">
+      <select id="midiIn"><option value="">— MIDI input —</option></select>
+      <button id="connect">Connect MIDI</button>
+      <button id="record" class="rec" disabled>● Record primo</button>
+      <span id="recState" class="pill">idle</span>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <span class="hint" style="margin:0">no keyboard? load a .mid:</span>
+      <input id="primoFile" type="file" accept=".mid,.midi"/>
+      <span id="noteCount" class="pill">0 notes</span>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <span class="hint" style="margin:0">optional 5s secondo seed (recommended — gives a full accompaniment):</span>
+      <input id="seedFile" type="file" accept=".mid,.midi"/>
+      <span id="seedState" class="pill">no seed</span>
+    </div></section>
+
+  <section class="step off" id="s3"><h2><span class="n">3</span>Generate the accompaniment</h2>
+    <div class="row"><button id="gen" class="primary">Generate secondo</button><span id="genState" class="hint" style="margin:0"></span></div>
+    <div class="banner" id="ready">✅ Secondo ready — review it below, then Approve.</div></section>
+
+  <section class="step off" id="s4"><h2><span class="n">4</span>Review &amp; approve</h2>
+    <midi-visualizer id="viz" type="piano-roll"></midi-visualizer>
+    <midi-player id="player" sound-font visualizer="#viz"></midi-player>
+    <div class="row" style="margin-top:12px"><button id="approve" class="go">✔ Approve &amp; set up perform</button>
+      <button id="redo">↺ regenerate</button></div></section>
+
+  <section class="step off" id="s5"><h2><span class="n">5</span>Perform — real-time accompaniment</h2>
+    <div class="hint">Play the <b>same primo</b> again on your keyboard. The AI secondo follows your tempo live.</div>
+    <div class="row" style="margin-top:10px">
+      <button id="perform" class="primary">▶ Start performing</button>
+      <button id="stop" disabled>■ Stop</button>
+      <span id="perfState" class="pill">not started</span>
+    </div>
+    <div id="beat"><div></div></div>
+    <div class="hint warn">v1 follower — timing may need tuning; tell me how it feels and I'll adjust.</div></section>
+
+  <section class="step"><h2>Log</h2><div id="log"></div></section>
+</main>
+
+<script>
+const $=s=>document.querySelector(s);
+const log=(m,c='')=>{const d=$('#log');d.innerHTML+=`<span class="${c}">${m}</span>\n`;d.scrollTop=d.scrollHeight;};
+const on=(id,v)=>$(id).classList.toggle('off',!v);
+
+let SONG=null, PRIMO=[], SEED=[], GEN=null, active={}, recording=false, recStart=0;
+
+// ---------- songs ----------
+fetch('/api/songs').then(r=>r.json()).then(list=>{
+  $('#songs').innerHTML=list.map(s=>`<div class="song" data-id="${s.id}">
+    <div class="t"><span class="dot" style="background:${s.available?'var(--good)':'var(--bad)'}"></span>${s.name}</div>
+    <div class="s">${s.available?'adapter ready':'adapter missing'}</div></div>`).join('');
+  document.querySelectorAll('.song').forEach(el=>el.onclick=()=>{
+    document.querySelectorAll('.song').forEach(x=>x.classList.remove('sel'));
+    el.classList.add('sel'); SONG=el.dataset.id; on('#s2',true); log('piece: '+SONG);});
+}).catch(e=>log('songs load failed: '+e,'err'));
+
+// ---------- Web MIDI ----------
+let midiAccess=null;
+$('#connect').onclick=async()=>{try{
+  midiAccess=await navigator.requestMIDIAccess();
+  const sel=$('#midiIn');sel.innerHTML='<option value="">— MIDI input —</option>';
+  midiAccess.inputs.forEach(i=>sel.innerHTML+=`<option value="${i.id}">${i.name}</option>`);
+  midiAccess.inputs.forEach(i=>i.onmidimessage=onMidi);
+  log('MIDI connected ('+midiAccess.inputs.size+')','ok');$('#record').disabled=false;
+}catch(e){log('Web MIDI unavailable: '+e,'err');}};
+
+let liveHandler=null;   // set during perform mode
+function onMidi(ev){
+  const [st,note,vel]=ev.data,cmd=st&0xf0,now=performance.now();
+  if(liveHandler){ if(cmd===0x90&&vel>0) liveHandler(note); return; }   // perform mode
+  if(!recording) return;                                               // record mode
+  const t=(now-recStart)/1000;
+  if(cmd===0x90&&vel>0){active[note]={start:t};}
+  else if(cmd===0x80||(cmd===0x90&&vel===0)){const a=active[note];
+    if(a){PRIMO.push({pitch:note,start:a.start,dur:Math.max(t-a.start,0.05)});delete active[note];}
+    $('#noteCount').textContent=PRIMO.length+' notes';}
+}
+$('#record').onclick=()=>{recording=!recording;
+  if(recording){PRIMO=[];active={};recStart=performance.now();
+    $('#record').textContent='■ Stop';$('#recState').innerHTML='<span class="live"><span class="b"></span>recording</span>';}
+  else{$('#record').textContent='● Record primo';$('#recState').textContent=PRIMO.length+' notes';
+    log('captured '+PRIMO.length+' primo notes','ok');on('#s3',SONG&&PRIMO.length);}};
+
+// ---------- file loaders ----------
+async function loadMidiNotes(file,lowOnly){const buf=await file.arrayBuffer();
+  const ns=core.midiToSequenceProto(new Uint8Array(buf));
+  return ns.notes.filter(n=>lowOnly?n.pitch<64:n.pitch>=64)  // split at 64: primo>=64, secondo<64 (disjoint; matches training)
+    .map(n=>({pitch:n.pitch,start:n.startTime,dur:Math.max(n.endTime-n.startTime,0.05)}));}
+$('#primoFile').onchange=async e=>{PRIMO=await loadMidiNotes(e.target.files[0],false);
+  $('#noteCount').textContent=PRIMO.length+' notes';log('primo file: '+PRIMO.length+' notes','ok');on('#s3',SONG&&PRIMO.length);};
+$('#seedFile').onchange=async e=>{SEED=await loadMidiNotes(e.target.files[0],true);
+  $('#seedState').textContent=SEED.length+' seed notes';log('secondo seed: '+SEED.length+' notes (pitch<64)','ok');};
+
+// ---------- generate ----------
+async function doGenerate(){$('#gen').disabled=true;$('#genState').textContent='generating…';$('#ready').className='banner';
+  log(`generating (${SONG}${SEED.length?', seeded':', no seed'})…`);
+  try{const r=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({song:SONG,notes:PRIMO,seed_notes:SEED,top_p:0.1})});
+    const d=await r.json(); if(d.error){log('error: '+d.error,'err');return;}
+    GEN=d; const bytes=Uint8Array.from(atob(d.midi_b64),c=>c.charCodeAt(0));
+    const url=URL.createObjectURL(new Blob([bytes],{type:'audio/midi'}));
+    $('#player').src=url;$('#viz').src=url;
+    $('#genState').innerHTML=`<span class="ok">done — ${d.secondo_count} secondo notes</span>`;
+    $('#ready').className='banner ok';on('#s4',true);log(`generated ${d.secondo_count} secondo notes`,'ok');
+    if(d.secondo_count<40)log('few notes — add a secondo seed for a fuller accompaniment','warn');
+  }catch(e){log('request failed: '+e,'err');}finally{$('#gen').disabled=false;}}
+$('#gen').onclick=doGenerate; $('#redo').onclick=doGenerate;
+
+// ---------- approve ----------
+$('#approve').onclick=async()=>{await Tone.start();on('#s5',true);
+  $('#perfState').textContent='ready — press Start performing';log('approved — perform mode unlocked','ok');
+  window.scrollTo({top:document.body.scrollHeight,behavior:'smooth'});};
+
+// ---------- v1 real-time follower ----------
+let synth=null, tickTimer=null, secPtr=0, perfPtr=0, anchorScore=0, anchorWall=null, rate=1;
+$('#perform').onclick=()=>{
+  if(!GEN){log('generate first','err');return;}
+  synth=new Tone.PolySynth(Tone.Synth).toDestination(); synth.volume.value=-8;
+  const primo=[...GEN.primo].sort((a,b)=>a.start-b.start);
+  const sec=[...GEN.secondo].sort((a,b)=>a.start-b.start);
+  secPtr=0;perfPtr=0;anchorScore=0;anchorWall=null;rate=1;
+  const totalScore=sec.length?sec[sec.length-1].start:1;
+
+  liveHandler=(pitch)=>{                       // called on each live primo note
+    let j=-1;                                   // match to expected primo note (small window)
+    for(let k=perfPtr;k<Math.min(perfPtr+10,primo.length);k++){ if(primo[k].pitch===pitch){j=k;break;} }
+    if(j<0)return;
+    const wall=performance.now()/1000, sMatch=primo[j].start;
+    if(anchorWall!==null && sMatch>anchorScore){
+      const r=(sMatch-anchorScore)/Math.max(wall-anchorWall,1e-3);
+      rate=0.6*rate+0.4*Math.min(Math.max(r,0.25),4);   // smoothed, clamped
+    }
+    anchorScore=sMatch;anchorWall=wall;perfPtr=j+1;
+  };
+
+  tickTimer=setInterval(()=>{
+    if(anchorWall===null)return;
+    const est=anchorScore+(performance.now()/1000-anchorWall)*rate;
+    while(secPtr<sec.length && sec[secPtr].start<=est){
+      const n=sec[secPtr++];
+      try{synth.triggerAttackRelease(Tone.Frequency(n.pitch,'midi'),Math.max(n.dur/rate,0.05));}catch(e){}
+    }
+    $('#beat>div').style.width=Math.min(100,100*est/totalScore)+'%';
+    if(secPtr>=sec.length){$('#perfState').textContent='done';}
+  },15);
+
+  liveHandler=liveHandler; $('#perform').disabled=true;$('#stop').disabled=false;
+  $('#perfState').innerHTML='<span class="live"><span class="b"></span>following you…</span>';
+  log('performing — play the primo now','ok');
+};
+$('#stop').onclick=()=>{liveHandler=null;clearInterval(tickTimer);if(synth)synth.releaseAll();
+  $('#perform').disabled=false;$('#stop').disabled=true;$('#perfState').textContent='stopped';log('stopped');};
+</script>
+</body>
+</html>

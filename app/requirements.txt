@@ -1,0 +1,16 @@
+# core model + generation
+torch
+transformers
+peft
+git+https://github.com/jthickstun/anticipation.git
+mido
+
+# web app
+fastapi
+uvicorn[standard]
+pydantic
+
+# --- needed for the real-time score-follower module (phase 2) ---
+# partitura
+# parangonar
+# python-rtmidi
